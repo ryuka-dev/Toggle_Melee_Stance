@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1
+
+- Fixed using a shrine in melee stance. The amulet didn't come out, so you kept holding your melee weapon while the blood flew toward you. Now the stance ends and the amulet plays its usual animation. Afterwards you're back on the weapon you had out before the stance. Thanks to the player who reported it.
+- The amulet key works in melee stance now. Before, it did nothing until you left the stance.
+- Verified on SULFUR 1.0.7.
+
 ## 1.8.0
 
 - New `HoldFireToRepeatMeleeAttack` option, off by default. Turn it on and you can hold Fire in melee stance to keep attacking, like an automatic weapon, instead of pressing Fire for every swing. It doesn't attack faster than pressing quickly would. Only a Fire press made in the stance starts it, so Fire still held from your gun doesn't swing the moment the stance begins. Thanks to the player who asked for it.
