@@ -20,6 +20,7 @@ This mod can be used by itself, and it is also used as the shared prerequisite m
 - While melee stance is toggled on, the last used weapon key and the scroll wheel / d-pad leave the stance and take you back to the weapon you had out before it.
 - However melee stance ends, the last used weapon key then takes you back into it, so pressing it again and again alternates between your weapon and the stance. Switch to another weapon and the key works as usual again.
 - Lets you pick up items and use interactables while melee stance is active. The base game blocks all interaction while the basic melee is out, which the persistent stance would otherwise leave active the whole time.
+- While melee stance is toggled on, shrines and the amulet key still bring out the amulet. The stance ends first, and when you put the amulet away you're back on the weapon you had out before the stance.
 - Uses SULFUR's own input actions instead of hardcoded mouse buttons, so it should work with rebinding, controller, and Steam Deck layouts.
 - Keeps the original melee attack, parry, alternative stance, and weapon-specific behavior.
 - Fixes a visual issue where some melee weapons could briefly flash an attack animation on repeated draw by resetting the melee Animator to a safe cached equip state before sheathing.

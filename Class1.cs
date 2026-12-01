@@ -112,6 +112,7 @@ namespace ToggleMeleeStance
         private static FieldInfo fItemDefinitionPrefab;
         private static FieldInfo fEquippedItems;
         private static object inventorySlotNoneValue;
+        private static object amuletSlotValue;
         private static object consumableUseTypeValue;
         private static bool changeWeaponSignatureMatches;
 
@@ -312,6 +313,23 @@ namespace ToggleMeleeStance
                     "Weapon slot keys will not leave melee stance: could not resolve " +
                     "EquipmentManager.ChangeWeapon(InventorySlot, bool forced, bool navigatedDirectlyTo) " +
                     "or the equipped item members it needs."
+                );
+            }
+
+            // Optional: the amulet. The game selects it with a ChangeWeapon call that is not forced
+            // (shrines, the amulet key, using it from the inventory), which weaponSwitchingPrevented
+            // blocks while the stance holds the basic melee slot (see AmuletSelectionPrefix).
+            if (IsWeaponSelectionBaseResolved() && changeWeaponSignatureMatches && amuletSlotValue != null && mOnMeleeDone != null)
+            {
+                Patch(mChangeWeapon, prefix: nameof(AmuletSelectionPrefix));
+            }
+            else
+            {
+                Logger.LogWarning(
+                    "The amulet will not leave melee stance: could not resolve " +
+                    "EquipmentManager.ChangeWeapon(InventorySlot, bool forced, bool navigatedDirectlyTo), " +
+                    "InventorySlot.Amulet or EquipmentManager.OnMeleeDone. " +
+                    "Shrines cannot bring out the amulet while melee stance is active."
                 );
             }
 
@@ -642,6 +660,7 @@ namespace ToggleMeleeStance
             Type slotType = pWeaponCurrentSlot.PropertyType;
 
             inventorySlotNoneValue = ParseEnumOrNull(slotType, "None");
+            amuletSlotValue = ParseEnumOrNull(slotType, "Amulet");
 
             changeWeaponSignatureMatches =
                 HasParameterTypes(mChangeWeapon, slotType, typeof(bool), typeof(bool)) &&
@@ -1605,6 +1624,87 @@ namespace ToggleMeleeStance
 
             // A slot key never skips the game's method: it performs the switch to the chosen slot.
             HandleWeaponSelectionRequest(__instance, WeaponSelectionRequest.Slot, __args[0], "slot key");
+        }
+
+        // The game selects the amulet with a ChangeWeapon call that is not forced: a shrine
+        // (Shrine.Trigger), the amulet key and using the amulet from the inventory. In the base
+        // game none of them can happen during a quick melee, which is short and blocks
+        // interaction. The stance holds the basic melee slot indefinitely and allows interaction
+        // (CanInteractPostfix), so the call would return on weaponSwitchingPrevented and the
+        // shrine would play without the amulet. The amulet is not a weapon switch, so this does
+        // not depend on WeaponSwitchExitsMeleeStance: the stance ends and the game's method then
+        // selects the amulet. The game's own method is never skipped.
+        private static void AmuletSelectionPrefix(object __instance, object[] __args, bool forced)
+        {
+            if (forced || __args == null || __args.Length == 0 || !amuletSlotValue.Equals(__args[0]))
+                return;
+
+            if (!IsModActive() || __instance == null)
+                return;
+
+            ToggleState state;
+
+            if (!States.TryGetValue(__instance, out state) || state == null)
+                return;
+
+            if (!state.IsToggled && !state.AttackInProgress && !state.SheatheAfterAttack)
+                return;
+
+            // The game's own attack completion is changing weapons; ReportMeleeDonePostfix owns it.
+            // (OnMeleeDone never selects the amulet, so this does not happen in practice.)
+            if (state.CompletingMeleeAttack)
+                return;
+
+            bool meleeWeaponDrawn = IsBasicMeleeSlotSelected(__instance);
+            object currentHoldable = GetCurrentHoldable(__instance);
+
+            state.IsToggled = false;
+            state.AttackInProgress = false;
+            state.SheatheAfterAttack = false;
+            state.NextChargeAttemptTime = 0f;
+            state.RepeatAttackArmed = false;
+
+            // A melee key that is still held does not enter the stance again once the amulet is
+            // put away.
+            state.SuppressMeleeUntilReleased = true;
+            state.PendingTapHold = false;
+            state.LongPressPassThrough = false;
+            state.WasMeleeHeldLastFrame = false;
+            state.MeleePressStartTime = 0f;
+            ClearPendingWeaponSelection(state);
+
+            // The last used weapon key must not go back into the stance from the amulet:
+            // ChargeBasicMelee refuses while the amulet is selected.
+            ClearStanceAsLastUsed(state);
+
+            SetMeleePressed(__instance, false);
+            SetAlternativeMeleePressed(__instance, false);
+
+            if (meleeWeaponDrawn)
+            {
+                // OnMeleeDone clears weaponSwitchingPrevented and puts the weapon from before the
+                // stance back in hand, so the game's method switches from that weapon to the
+                // amulet: it records that weapon as lastSelectedSlot, and the amulet returns to it
+                // when it is put away (AmuletHelper.Unselect -> SelectLastUsedWeapon). During a
+                // swing the melee weapon is put away before ReportMeleeDone arrives; the flags
+                // that event would clear are already cleared above.
+                CleanCurrentMeleeWeaponState(currentHoldable);
+                InvokeOnMeleeDone(__instance);
+            }
+
+            // Otherwise the stance is between melee charges: the weapon from before it is already
+            // drawn and the game is not blocking the switch. OnMeleeDone must not be called then
+            // (see ExitStanceWithoutMeleeWeapon).
+
+            if (LogStateChanges != null && LogStateChanges.Value)
+            {
+                Log?.LogInfo(
+                    "Amulet selected in melee stance. Toggle melee OFF" +
+                    (meleeWeaponDrawn ? " and putting the melee weapon away." : " (melee weapon was not drawn).") +
+                    " slot=" + pWeaponCurrentSlot.GetValue(__instance, null) +
+                    " weaponSwitchingPrevented=" + GetBoolProperty(pWeaponSwitchingPrevented, __instance)
+                );
+            }
         }
 
         // Weapon cycling (scroll wheel, gamepad d-pad). NextWeapon and PreviousWeapon do nothing
