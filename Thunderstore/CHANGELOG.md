@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.2
+
+- Fixed ammo boxes in melee stance, both the one at the church and the ones you find in levels. You could see the prompt, but using them did nothing. The same went for doors you open and close. Thanks to the player who reported it.
+- Verified on SULFUR 1.0.7.
+
 ## 1.8.1
 
 - Fixed using a shrine in melee stance. The amulet didn't come out, so you kept holding your melee weapon while the blood flew toward you. Now the stance ends and the amulet plays its usual animation. Afterwards you're back on the weapon you had out before the stance. Thanks to the player who reported it.

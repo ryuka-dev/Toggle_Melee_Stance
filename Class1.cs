@@ -21,7 +21,7 @@ namespace ToggleMeleeStance
     {
         public const string PluginGuid = "kumo.sulfur.toggle_melee_stance";
         public const string PluginName = "Toggle Melee Stance";
-        public const string PluginVersion = "1.8.1";
+        public const string PluginVersion = "1.8.2";
 
         public const string MeleeExpansionGuid = "kumo.sulfur.melee_expansion";
 
