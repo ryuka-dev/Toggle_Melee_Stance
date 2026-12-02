@@ -3,7 +3,9 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using System;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -66,6 +68,16 @@ namespace ToggleMeleeStance
         private static MethodInfo mSetAlternativeState;
         private static MethodInfo mCanInteract;
         private static MethodInfo mChangeWeapon;
+
+        // Optional: interactables whose OnInteract repeats the basic melee slot check that
+        // CanInteract makes. ServiceInteractable opens the service stations placed as objects
+        // (the ammo boxes among them); NPC shopkeepers and the stash chest open theirs another
+        // way, without that check. See InteractionSlotCheckTranspiler.
+        private static MethodInfo mServiceInteractableOnInteract;
+        private static MethodInfo mOpenableDoorOnInteract;
+        private static MethodInfo mGetCurrentInventorySlot;
+        private static int basicMeleeSlotNumber;
+        private static int noneSlotNumber;
 
         private static PropertyInfo pWeaponCurrentSlot;
         private static object basicMeleeSlotValue;
@@ -278,6 +290,23 @@ namespace ToggleMeleeStance
                     "Interaction-in-melee-stance fix disabled: could not resolve " +
                     "Interactable.CanInteract or GameManager equipment access. " +
                     "Item pickup will be blocked while melee stance is active."
+                );
+            }
+
+            // Optional: service stations placed as objects (the ammo boxes among them) and doors.
+            // Their OnInteract repeats the basic melee check after CanInteract has allowed the
+            // interaction, so without this they show the prompt in the stance and then do nothing.
+            if (mCanInteract != null && IsInteractionSlotCheckResolved())
+            {
+                PatchInteractionSlotCheck(mServiceInteractableOnInteract, "ServiceInteractable.OnInteract (service stations)");
+                PatchInteractionSlotCheck(mOpenableDoorOnInteract, "OpenableDoor.OnInteract (doors)");
+            }
+            else
+            {
+                Logger.LogWarning(
+                    "Service stations and doors stay blocked while melee stance is active: could not " +
+                    "resolve Interactable.CanInteract, EquipmentManager.CurrentInventorySlot, " +
+                    "InventorySlot.BasicMelee / None or GameManager equipment access."
                 );
             }
 
@@ -587,6 +616,7 @@ namespace ToggleMeleeStance
             }
 
             ResolveWeaponSelectionMembers();
+            ResolveInteractionSlotCheckMembers();
 
             mEquipmentManagerOnDestroy = AccessTools.Method(equipmentManagerType, "OnDestroy", Type.EmptyTypes);
 
@@ -616,6 +646,64 @@ namespace ToggleMeleeStance
                    Require(fAlternativeMeleePressed, "EquipmentManager.alternativeMeleePressed") &&
                    Require(fAimingInputHeld, "EquipmentManager.AimingInputHeld") &&
                    Require(fMeleeInputCooldown, "EquipmentManager.meleeInputCooldown");
+        }
+
+        // Members for letting service stations and doors open in melee stance. All optional: a
+        // missing member leaves those interactables blocked in the stance, as in 1.8.1 and earlier.
+        private static void ResolveInteractionSlotCheckMembers()
+        {
+            Type slotType = pWeaponCurrentSlot != null ? pWeaponCurrentSlot.PropertyType : null;
+
+            mGetCurrentInventorySlot = AccessTools.PropertyGetter(equipmentManagerType, "CurrentInventorySlot");
+
+            // InteractionCheckSlot takes and returns the slot as an int on the IL stack.
+            if (mGetCurrentInventorySlot != null &&
+                (mGetCurrentInventorySlot.ReturnType != slotType ||
+                 !slotType.IsEnum ||
+                 Enum.GetUnderlyingType(slotType) != typeof(int)))
+            {
+                mGetCurrentInventorySlot = null;
+            }
+
+            if (mGetCurrentInventorySlot != null && basicMeleeSlotValue != null && inventorySlotNoneValue != null)
+            {
+                basicMeleeSlotNumber = Convert.ToInt32(basicMeleeSlotValue);
+                noneSlotNumber = Convert.ToInt32(inventorySlotNoneValue);
+            }
+
+            mServiceInteractableOnInteract = FindOnInteract("PerfectRandom.Sulfur.Core.ServiceInteractable");
+            mOpenableDoorOnInteract = FindOnInteract("PerfectRandom.Sulfur.Core.OpenableDoor");
+        }
+
+        // bool OnInteract(Player) declared by the type itself.
+        private static MethodInfo FindOnInteract(string typeName)
+        {
+            Type type = AccessTools.TypeByName(typeName);
+
+            if (type == null)
+                return null;
+
+            foreach (MethodInfo method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (method.Name == "OnInteract" &&
+                    method.ReturnType == typeof(bool) &&
+                    method.GetParameters().Length == 1 &&
+                    method.GetParameters()[0].ParameterType.Name == "Player")
+                {
+                    return method;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool IsInteractionSlotCheckResolved()
+        {
+            return mGetCurrentInventorySlot != null &&
+                   basicMeleeSlotValue != null &&
+                   inventorySlotNoneValue != null &&
+                   pGameManagerInstance != null &&
+                   pGameManagerEquipmentManager != null;
         }
 
         private static bool Require(MemberInfo member, string name)
@@ -876,11 +964,20 @@ namespace ToggleMeleeStance
         private void Patch(
             MethodInfo original,
             string prefix = null,
-            string postfix = null
+            string postfix = null,
+            string transpiler = null
         )
         {
             HarmonyMethod prefixMethod = null;
             HarmonyMethod postfixMethod = null;
+            HarmonyMethod transpilerMethod = null;
+
+            if (!string.IsNullOrEmpty(transpiler))
+            {
+                transpilerMethod = new HarmonyMethod(
+                    AccessTools.Method(typeof(Plugin), transpiler)
+                );
+            }
 
             if (!string.IsNullOrEmpty(prefix))
             {
@@ -899,8 +996,43 @@ namespace ToggleMeleeStance
             harmony.Patch(
                 original,
                 prefix: prefixMethod,
-                postfix: postfixMethod
+                postfix: postfixMethod,
+                transpiler: transpilerMethod
             );
+        }
+
+        // Patches one OnInteract with InteractionSlotCheckTranspiler, only when its original IL
+        // still has the basic melee check (a game update may change the method). A failure here
+        // leaves only this interactable blocked in the stance; the patches after it still apply.
+        private void PatchInteractionSlotCheck(MethodInfo original, string name)
+        {
+            if (original == null)
+            {
+                Logger.LogWarning(
+                    "Could not resolve " + name + ". It stays blocked while melee stance is active."
+                );
+                return;
+            }
+
+            try
+            {
+                if (CountInteractionSlotChecks(PatchProcessor.GetOriginalInstructions(original)) == 0)
+                {
+                    Logger.LogWarning(
+                        "The basic melee check in " + name + " was not found; it stays blocked while " +
+                        "melee stance is active."
+                    );
+                    return;
+                }
+
+                Patch(original, transpiler: nameof(InteractionSlotCheckTranspiler));
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(
+                    "Could not patch " + name + "; it stays blocked while melee stance is active. " + ex
+                );
+            }
         }
 
         private static FieldInfo FindFieldRecursive(Type type, params string[] names)
@@ -2177,28 +2309,94 @@ namespace ToggleMeleeStance
             if (__result)
                 return;
 
+            if (IsStanceKeepingInteractionOpen())
+                __result = true;
+        }
+
+        // Whether the stance should let the player interact although the current slot is the
+        // basic melee slot. The one rule for CanInteractPostfix and the OnInteract slot checks.
+        private static bool IsStanceKeepingInteractionOpen()
+        {
             if (!IsModActive())
-                return;
+                return false;
 
             object equipmentManager = GetLocalEquipmentManager();
 
             if (equipmentManager == null)
-                return;
+                return false;
 
             ToggleState state = GetState(equipmentManager);
 
             if (state == null || !state.IsToggled)
-                return;
+                return false;
 
             // Only override while the stance is actively maintained this frame. When the game
             // stops driving equipment input (straitjacket status, flashback, pause) our stamp
             // goes stale and we defer to vanilla, preserving its interaction lockouts. In the
             // live case, vanilla returned false solely because the current slot is BasicMelee,
             // which is exactly the state our persistent stance holds, so interaction is restored.
-            if (Time.time - state.LastMaintainTime > StanceLivenessWindow)
-                return;
+            return Time.time - state.LastMaintainTime <= StanceLivenessWindow;
+        }
 
-            __result = true;
+        // ServiceInteractable.OnInteract and OpenableDoor.OnInteract begin with
+        //     if (EquipmentManager.CurrentInventorySlot == InventorySlot.BasicMelee) return false;
+        // repeating the check CanInteract makes. CanInteractPostfix lets the player select them in
+        // the stance, so this check alone kept them from opening. The transpiler passes the slot
+        // read for that comparison through InteractionCheckSlot, which reports the basic melee
+        // slot as None while the stance keeps interaction open. Everything else in the method,
+        // and every other read of the slot, is unchanged.
+        private static IEnumerable<CodeInstruction> InteractionSlotCheckTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            List<CodeInstruction> codes = new List<CodeInstruction>(instructions);
+            MethodInfo filter = AccessTools.Method(typeof(Plugin), nameof(InteractionCheckSlot));
+
+            for (int i = 0; i + 1 < codes.Count; i++)
+            {
+                if (!IsInteractionSlotCheckAt(codes, i))
+                    continue;
+
+                codes.Insert(i + 1, new CodeInstruction(OpCodes.Call, filter));
+                i++;
+            }
+
+            return codes;
+        }
+
+        private static int CountInteractionSlotChecks(List<CodeInstruction> codes)
+        {
+            int count = 0;
+
+            for (int i = 0; i + 1 < codes.Count; i++)
+            {
+                if (IsInteractionSlotCheckAt(codes, i))
+                    count++;
+            }
+
+            return count;
+        }
+
+        // The slot read at index, followed by the basic melee constant it is compared with.
+        private static bool IsInteractionSlotCheckAt(List<CodeInstruction> codes, int index)
+        {
+            return codes[index].Calls(mGetCurrentInventorySlot) &&
+                   codes[index + 1].LoadsConstant(basicMeleeSlotNumber);
+        }
+
+        // Called from the patched OnInteract methods with the value of CurrentInventorySlot (an
+        // int-backed enum). Must not throw: it runs inside the game's interaction code.
+        private static int InteractionCheckSlot(int slot)
+        {
+            try
+            {
+                if (slot == basicMeleeSlotNumber && IsStanceKeepingInteractionOpen())
+                    return noneSlotNumber;
+            }
+            catch (Exception ex)
+            {
+                Log?.LogError("Interaction slot check failed: " + ex);
+            }
+
+            return slot;
         }
 
         private static object GetLocalEquipmentManager()
