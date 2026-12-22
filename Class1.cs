@@ -121,6 +121,7 @@ namespace ToggleMeleeStance
         private static PropertyInfo pGamepadUsed;
         private static PropertyInfo pInventoryItemDefinition;
         private static PropertyInfo pInventoryItemUseType;
+        private static PropertyInfo pItemDefinitionHasPrefab;
         private static FieldInfo fItemDefinitionPrefab;
         private static FieldInfo fEquippedItems;
         private static object inventorySlotNoneValue;
@@ -792,8 +793,21 @@ namespace ToggleMeleeStance
             pInventoryItemDefinition = FindPropertyRecursive(inventoryItemType, "itemDefinition");
             pInventoryItemUseType = FindPropertyRecursive(inventoryItemType, "UseType");
 
+            // Since 1.1 ranged weapons load their prefab from prefabRef and leave prefab empty; the
+            // game checks hasPrefab, which covers both. Older versions only have the prefab field.
             if (pInventoryItemDefinition != null)
-                fItemDefinitionPrefab = FindFieldRecursive(pInventoryItemDefinition.PropertyType, "prefab");
+            {
+                pItemDefinitionHasPrefab = FindPropertyRecursive(pInventoryItemDefinition.PropertyType, "hasPrefab");
+
+                if (pItemDefinitionHasPrefab != null &&
+                    (pItemDefinitionHasPrefab.PropertyType != typeof(bool) || !pItemDefinitionHasPrefab.CanRead))
+                {
+                    pItemDefinitionHasPrefab = null;
+                }
+
+                if (pItemDefinitionHasPrefab == null)
+                    fItemDefinitionPrefab = FindFieldRecursive(pInventoryItemDefinition.PropertyType, "prefab");
+            }
 
             if (fItemDefinitionPrefab != null && !typeof(UnityEngine.Object).IsAssignableFrom(fItemDefinitionPrefab.FieldType))
                 fItemDefinitionPrefab = null;
@@ -939,7 +953,7 @@ namespace ToggleMeleeStance
                    changeWeaponSignatureMatches &&
                    fEquippedItems != null &&
                    pInventoryItemDefinition != null &&
-                   fItemDefinitionPrefab != null &&
+                   (pItemDefinitionHasPrefab != null || fItemDefinitionPrefab != null) &&
                    pInventoryItemUseType != null &&
                    consumableUseTypeValue != null &&
                    mInventoryItemUse != null &&
@@ -2052,15 +2066,23 @@ namespace ToggleMeleeStance
             if (item == null)
                 return false;
 
-            object definition = pInventoryItemDefinition.GetValue(item, null);
-            UnityEngine.Object prefab = definition != null
-                ? fItemDefinitionPrefab.GetValue(definition) as UnityEngine.Object
-                : null;
-
-            if (prefab != null)
+            if (ItemDefinitionHasPrefab(pInventoryItemDefinition.GetValue(item, null)))
                 return true;
 
             return consumableUseTypeValue.Equals(pInventoryItemUseType.GetValue(item, null));
+        }
+
+        private static bool ItemDefinitionHasPrefab(object definition)
+        {
+            if (definition == null)
+                return false;
+
+            if (pItemDefinitionHasPrefab != null)
+                return (bool)pItemDefinitionHasPrefab.GetValue(definition, null);
+
+            UnityEngine.Object prefab = fItemDefinitionPrefab.GetValue(definition) as UnityEngine.Object;
+
+            return prefab != null;
         }
 
         private static object GetEquippedItem(object equipmentManager, object slot)
