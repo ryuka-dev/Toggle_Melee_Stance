@@ -328,6 +328,12 @@ Supported SULFUR Config languages:
 [/list]
 [font=Arial Black][color=DarkOrange][size=5][b]Changelog[/b][/size][/color][/font]
 
+[color=RoyalBlue][b]1.8.3[/b][/color]
+
+[list]
+[*]Fixed the weapon slot keys not switching to guns in melee stance. SULFUR 1.1 changed how guns are loaded, so the mod thought those slots were empty and ignored the key. Keys 1 and 2 take you out of the stance and onto the gun in that slot, like they used to. If you're mid-swing, the switch waits until the swing is done.[/*]
+[*]Verified on SULFUR 1.1.1.[/*]
+[/list]
 [color=RoyalBlue][b]1.8.2[/b][/color]
 
 [list]

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.3
+
+- Fixed the weapon slot keys not switching to guns in melee stance. SULFUR 1.1 changed how guns are loaded, so the mod thought those slots were empty and ignored the key. Keys 1 and 2 take you out of the stance and onto the gun in that slot, like they used to. If you're mid-swing, the switch waits until the swing is done.
+- Verified on SULFUR 1.1.1.
+
 ## 1.8.2
 
 - Fixed ammo boxes in melee stance, both the one at the church and the ones you find in levels. You could see the prompt, but using them did nothing. The same went for doors you open and close. Thanks to the player who reported it.
